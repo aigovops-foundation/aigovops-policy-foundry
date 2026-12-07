@@ -135,6 +135,14 @@ RECEIPT_TYPES = {
     "attestation_gap",                            # ATT-3.4
 }
 
+# Gate decisions: the receipts that count toward gate_coverage_bp (BLUEPRINT §13.3).
+GATE_DECISION_TYPES = ("permit", "denial", "escalation")
+
+# Late-evidence flags (ADR 0009). A receipt with any non-zero flag is left out of
+# contemporaneous coverage. Bit 2 (0x04) is reserved by the proposed OVERT 2.0 §21.5
+# change and is never assigned here. Proposed text only: OVERT 2.0 comments close 2 January 2027.
+RESERVED_FLAG_BITS = 0x04
+
 
 @dataclass
 class ReceiptChain:
@@ -146,9 +154,13 @@ class ReceiptChain:
     prev_hash: str = "0" * 64
     receipts: list[dict] = field(default_factory=list)
 
-    def emit(self, rtype: str, body: dict, now_ns: int | None = None) -> dict:
+    def emit(self, rtype: str, body: dict, now_ns: int | None = None, flags: int = 0) -> dict:
         if rtype not in RECEIPT_TYPES:
             raise ValueError(f"unknown receipt type {rtype}")
+        if isinstance(flags, bool) or not isinstance(flags, int) or flags < 0:
+            raise ValueError("flags must be a non-negative integer")
+        if flags & RESERVED_FLAG_BITS:
+            raise ValueError("flags bit 2 (0x04) is reserved and must not be set")
         now_ns = now_ns if now_ns is not None else time.time_ns()
         self.counter += 1
         unsigned = {
@@ -163,6 +175,8 @@ class ReceiptChain:
             "key_id": key_id(self.signer.public_key()),
             "body": body,
         }
+        if flags:  # omitted when zero, so unflagged receipts keep their exact bytes
+            unsigned["flags"] = flags
         canon = jcs(unsigned)
         sig = self.signer.sign(canon)
         receipt = dict(unsigned, sig=b64(sig))
@@ -172,6 +186,22 @@ class ReceiptChain:
 
     def ndjson(self) -> str:
         return "\n".join(json.dumps(r, sort_keys=True) for r in self.receipts) + "\n"
+
+
+def contemporaneous_coverage_bp(receipts: list[dict], boundary_actions_seen: int | None = None) -> int:
+    """gate_coverage_bp: unflagged gate decisions per boundary-crossing action, in basis points.
+
+    A gate decision carrying any non-zero late-evidence flag is left out of the numerator
+    (ADR 0009). ``boundary_actions_seen`` is the count of boundary-crossing actions; by default
+    it is the number of gate decisions in ``receipts``. Actions inside Devin VMs are never counted.
+    """
+    decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
+    seen = len(decisions) if boundary_actions_seen is None else boundary_actions_seen
+    if seen < len(decisions):
+        raise ValueError("boundary_actions_seen is smaller than the number of gate decisions")
+    if seen == 0:
+        return 10000
+    return sum(1 for r in decisions if not r.get("flags", 0)) * 10000 // seen
 
 
 def verify_chain(receipts: list[dict], pubkeys: dict[str, Ed25519PublicKey]) -> list[str]:

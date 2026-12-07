@@ -33,6 +33,22 @@ to anyone outside the maintainers. When late-evidence flags are added to Foundry
 example on `attestation_gap` receipts), compute `gate_coverage_bp` from unflagged receipts only.
 Revisit this ADR when OVERT 2.0 is final.
 
+## Implementation status
+The coverage part is implemented, behind this ADR's Proposed status:
+
+- Foundry receipts may carry an optional integer `flags` (BLUEPRINT §9.2). It is omitted when zero,
+  so unflagged receipts keep their exact bytes, and it is covered by the receipt signature. Bit 2
+  (0x04) is reserved; `ReceiptChain.emit` refuses it, and both bundle verifiers reject a malformed
+  or reserved value.
+- `gate_coverage_bp` is computed by `contemporaneous_coverage_bp` from unflagged gate decisions
+  (`permit`, `denial`, `escalation`) instead of a fixed 10000 (BLUEPRINT §13.3). The demo pipeline
+  has no flow logs, so its denominator is the number of gate decisions; a deployment passes the
+  count of boundary-crossing actions seen in its flow logs.
+- No Foundry code sets a flag yet, so demo output is unchanged (coverage 10000).
+
+Still open: naming the root holder in BLUEPRINT §9.4, and open questions 1 to 3 above. Flag values
+other than the reserved bit are not mapped to OVERT 2.0 until it is final.
+
 ## Agreed by
 - [ ] Maintainers  - [ ] Review Circle (conflict disclosures recorded)
 
@@ -58,8 +74,9 @@ place; each would land in its own repo as a separate change once agreed.
 - `spec/delta-matrix.md`: add an OVERT 2.0 watch line covering `runtime.environment.attestation`,
   the on-device profile that uploads when online (late-evidence flags, reserved bit 2) and
   device-resident signing keys. Until 2.0 is final, no One Receipt field maps to an OVERT flag value.
-- Proposed only, not drafted: an optional `environment.measurement_root` field
-  (`third-party-held`, `operator-held`, `not-assessed`). Adding it is an interface change.
+- An optional `environment.measurement_root` field (`third-party-held`, `operator-held`,
+  `not-assessed`) is drafted for review in One Receipt, not merged. It is an interface change; the
+  verifier warns on it and never changes the verified level.
 
 **practice**
 - `docs/reference/STANDARDS-MAP.md`: add a "Watch: OVERT 2.0" row. If adopted, level 400 gains one

@@ -473,7 +473,7 @@ The gate sees what crosses the conduits: Git, Artifactory, Beacon, and the Devin
 }
 ```
 
-Rules: no floats (OVERT Annex B.3); nanosecond timestamps as decimal strings to stay inside I-JSON's safe range; identities and content appear only as HKDF-derived, tenant-scoped HMAC-SHA256 commitments (OVERT §17.2); the offline verifier rejects receipts whose body carries content-like keys.
+Rules: no floats (OVERT Annex B.3); nanosecond timestamps as decimal strings to stay inside I-JSON's safe range; identities and content appear only as HKDF-derived, tenant-scoped HMAC-SHA256 commitments (OVERT §17.2); the offline verifier rejects receipts whose body carries content-like keys. An optional integer `flags` carries late-evidence flags. It is omitted when zero, signed like every other field, and bit 2 (0x04) is reserved and never set; both verifiers reject a malformed or reserved value ([ADR 0009](decisions/0009-measurement-root-custody.md)).
 
 Profile caveat: OVERT Protocol Profile 1.0's Base Envelope is deterministic CBOR with a closed nine-field schema ([OVERT 1.0, Annex B](https://www.glacis.io/overt/OVERT_v1.0_STANDARD.pdf)). The Foundry receipt above is a JSON profile, following the JCS path OVERT anticipates for JSON profiles and the format Beacon uses today. Claiming OVERT conformance requires a registered profile; until then, describe receipts as "OVERT-aligned".
 
@@ -679,7 +679,7 @@ receipt log + Devin audit logs + verifier/auditor reports + incident register
 
 | Metric | Definition | Underwriting signal |
 |---|---|---|
-| `gate_coverage_bp` | Boundary-crossing actions with a receipt ÷ all boundary-crossing actions seen in flow logs | Completeness of supervision |
+| `gate_coverage_bp` | Boundary-crossing actions with an unflagged receipt ÷ all boundary-crossing actions seen in flow logs. A gate decision carrying any late-evidence flag counts as not covered ([ADR 0009](decisions/0009-measurement-root-custody.md)) | Completeness of supervision |
 | `denial_rate_bp` | Denials ÷ gate decisions | Attempted out-of-scope activity |
 | `hitl_override_rate_bp` | Human corrections and overrides ÷ reviewed outputs (OVERT HITL-3.3) | Model reliability in this use |
 | `attestation_gap_count` | Receipts not upgraded within SLA | Evidence pipeline health |
