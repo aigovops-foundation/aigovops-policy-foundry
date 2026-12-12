@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased, incubating)
 
+- Add ADR 0009 (Proposed) on measurement-root custody for the production path, a note under the
+  BLUEPRINT §9.4 assurance ladder, and matching notes for Beacon, One Receipt and practice. The
+  OVERT 2.0 steward decision on operator-held roots stays open.
 - Bind underwriting packets to their signed, checkpointed receipt and validate consumed
   runtime JSON shapes in both verifiers. Hide unverified packet metrics. Keep uploaded
   Verify selections consistent across display, download and server checks, with stale-response guards.
