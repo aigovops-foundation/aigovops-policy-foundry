@@ -59,6 +59,53 @@ def test_chain_rejects_unknown_key():
     assert fe.verify_chain(c.receipts, {fe.key_id(other): other})
 
 
+def test_unflagged_receipt_has_no_flags_field():
+    c, _ = _chain(1)
+    assert "flags" not in c.receipts[0]
+
+
+def test_flags_are_signed_and_chained():
+    c, keys = _chain(2)
+    c.emit("permit", {"i": 2}, now_ns=1_700_000_000_000_000_002, flags=1)
+    assert c.receipts[-1]["flags"] == 1 and fe.verify_chain(c.receipts, keys) == []
+    c.receipts[-1]["flags"] = 0  # clearing a flag after signing breaks the signature
+    assert any("#2" in e for e in fe.verify_chain(c.receipts, keys))
+    del c.receipts[-1]["flags"]
+    assert any("#2" in e for e in fe.verify_chain(c.receipts, keys))
+
+
+@pytest.mark.parametrize("bad", [0x04, 0x05, -1, True, 1.0, "1"])
+def test_emit_rejects_reserved_or_malformed_flags(bad):
+    c, _ = _chain(0)
+    with pytest.raises(ValueError):
+        c.emit("permit", {}, flags=bad)
+    assert c.receipts == [] and c.counter == 0
+
+
+def _decisions(*flags):
+    k = Ed25519PrivateKey.generate()
+    c = fe.ReceiptChain(signer=k, arbiter_id="a", tenant_id="t")
+    c.emit("session_open", {})
+    for i, f in enumerate(flags):
+        c.emit(("permit", "denial", "escalation")[i % 3], {"i": i}, flags=f)
+    c.emit("attestation_gap", {}, flags=1)  # not a gate decision, so never counted
+    return c.receipts
+
+
+def test_coverage_counts_unflagged_gate_decisions_only():
+    assert fe.contemporaneous_coverage_bp(_decisions(0, 0, 0, 0)) == 10000
+    assert fe.contemporaneous_coverage_bp(_decisions(0, 1, 0, 0)) == 7500
+    assert fe.contemporaneous_coverage_bp(_decisions(2, 1, 0, 0)) == 5000
+    assert fe.contemporaneous_coverage_bp(_decisions(0, 1, 0, 0), boundary_actions_seen=5) == 6000
+
+
+def test_coverage_edge_cases():
+    assert fe.contemporaneous_coverage_bp(_decisions()) == 10000
+    assert fe.contemporaneous_coverage_bp(_decisions(), boundary_actions_seen=3) == 0
+    with pytest.raises(ValueError):
+        fe.contemporaneous_coverage_bp(_decisions(0, 0), boundary_actions_seen=1)
+
+
 @pytest.mark.parametrize("n", range(1, 33))
 def test_inclusion_proofs_all_sizes(n):
     leaves = [f"leaf{i}".encode() for i in range(n)]
@@ -100,12 +147,18 @@ def test_bundle_verifies(bundle):
     assert r.returncode == 0, r.stdout
 
 
+def test_packet_coverage_comes_from_receipts(bundle):
+    packet = json.loads((bundle / "underwriting_packet.json").read_text())
+    receipts = [json.loads(l) for l in (bundle / "receipts.ndjson").read_text().splitlines() if l.strip()]
+    assert packet["metrics"]["gate_coverage_bp"] == fe.contemporaneous_coverage_bp(receipts) == 10000
+
+
 def test_mutation_kills_all_rules(bundle):
     rep = json.loads((bundle / "artifacts/reports/verifier.json").read_text())
     assert rep["mutation_score_bp"] == 10000 and rep["verdict"] == "pass"
 
 
-@pytest.mark.parametrize("tamper", ["policy", "receipt", "drop_sig", "checkpoint"])
+@pytest.mark.parametrize("tamper", ["policy", "receipt", "drop_sig", "checkpoint", "flag"])
 def test_bundle_tamper_detected(bundle, tmp_path, tamper):
     d = tmp_path / "t"
     shutil.copytree(bundle, d)
@@ -119,6 +172,10 @@ def test_bundle_tamper_detected(bundle, tmp_path, tamper):
     elif tamper == "drop_sig":
         e = json.loads((d / "statement.dsse.json").read_text()); e["signatures"] = e["signatures"][:1]
         (d / "statement.dsse.json").write_text(json.dumps(e))
+    elif tamper == "flag":
+        lines = (d / "receipts.ndjson").read_text().splitlines()
+        r = json.loads(lines[5]); r["flags"] = 1; lines[5] = json.dumps(r)
+        (d / "receipts.ndjson").write_text("\n".join(lines) + "\n")
     elif tamper == "checkpoint":
         c = json.loads((d / "checkpoint.json").read_text()); c["size"] -= 1
         (d / "checkpoint.json").write_text(json.dumps(c))

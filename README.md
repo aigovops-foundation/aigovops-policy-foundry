@@ -56,8 +56,8 @@ The dashboard works fully offline with bundled demo evidence. Open **Evidence**,
 | Suite | Count |
 |---|---|
 | OPA policy tests | 25 |
-| Python (evidence, gate parity, API end to end, demo bundle) | 1,255 |
-| TypeScript (verifier on the Python-built bundle, gate parity) | 88 |
+| Python (evidence, gate parity, API end to end, demo bundle) | 1,271 |
+| TypeScript (verifier on the Python-built bundle, gate parity) | 94 |
 | Terraform validate | 4 configurations |
 | Container smoke test (build, run, pipeline, verify, offline verifier from zip) | CI |
 

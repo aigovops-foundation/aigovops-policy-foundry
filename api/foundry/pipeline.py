@@ -318,7 +318,9 @@ def run(out: pathlib.Path, engine: str = "auto") -> dict:
         "pillars": {"data_privacy": 8000, "security": 8500, "safety": 7000, "reliability": 7500,
                     "accountability": 9000, "society": 5000},
         "metrics": {
-            "gate_coverage_bp": 10000,  # of boundary-crossing actions; in-VM actions are NOT covered
+            # of boundary-crossing actions, counting only unflagged gate decisions (ADR 0009);
+            # in-VM actions are NOT covered
+            "gate_coverage_bp": fe.contemporaneous_coverage_bp(chain.receipts),
             "denial_rate_bp": types.count("denial") * 10000 // gate_decisions,
             "hitl_override_rate_bp": 0, "attestation_gap_count": types.count("attestation_gap"),
             "median_review_latency_s": 0,

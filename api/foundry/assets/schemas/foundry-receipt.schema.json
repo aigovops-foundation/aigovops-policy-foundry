@@ -63,6 +63,11 @@
     "body": {
       "type": "object"
     },
+    "flags": {
+      "description": "Late-evidence flags (ADR 0009). Omitted when zero. Any non-zero value leaves the receipt out of gate_coverage_bp. Bit 2 (0x04) is reserved and never set.",
+      "type": "integer",
+      "minimum": 0
+    },
     "sig": {
       "type": "string"
     }

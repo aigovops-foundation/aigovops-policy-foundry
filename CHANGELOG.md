@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased, incubating)
 
+- Receipts may carry an optional, signed `flags` field for late-evidence flags (omitted when zero;
+  bit 2 reserved and refused). `gate_coverage_bp` is now computed from unflagged gate decisions
+  instead of a fixed 10000, per ADR 0009 (still Proposed). Both bundle verifiers reject malformed or
+  reserved flags. Demo output is unchanged.
 - Add ADR 0009 (Proposed) on measurement-root custody for the production path, a note under the
   BLUEPRINT §9.4 assurance ladder, and matching notes for Beacon, One Receipt and practice. The
   OVERT 2.0 steward decision on operator-held roots stays open.

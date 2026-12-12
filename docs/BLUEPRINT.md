@@ -49,7 +49,7 @@ Three things make the system trustworthy rather than merely automated:
 - Test-first independence. The verifier's acceptance tests are committed and receipted before the writer's draft is visible, so tests cannot be shaped to fit the policy.
 - Human-only authority. Approval needs two distinct authorized humans, neither of whom is the requester. A third human, the signing officer, signs with a KMS key gated by MFA. No agent holds approve or sign rights; the gate escalates those requests to people.
 
-The reference implementation runs end to end on a laptop: 25 of 25 gate policy tests pass, 10 of 10 acceptance tests pass on the example policy with 100% rule coverage and 7 of 7 mutants killed, 1,255 Python tests pass (evidence, tamper detection, a gate parity corpus of 1,015 decisions and 28 approval sets, API end to end), the Terraform validates, and the produced bundle verifies offline in Python and in the browser.
+The reference implementation runs end to end on a laptop: 25 of 25 gate policy tests pass, 10 of 10 acceptance tests pass on the example policy with 100% rule coverage and 7 of 7 mutants killed, 1,271 Python tests pass (evidence, tamper detection, a gate parity corpus of 1,015 decisions and 28 approval sets, API end to end), the Terraform validates, and the produced bundle verifies offline in Python and in the browser.
 
 ---
 
@@ -473,7 +473,7 @@ The gate sees what crosses the conduits: Git, Artifactory, Beacon, and the Devin
 }
 ```
 
-Rules: no floats (OVERT Annex B.3); nanosecond timestamps as decimal strings to stay inside I-JSON's safe range; identities and content appear only as HKDF-derived, tenant-scoped HMAC-SHA256 commitments (OVERT §17.2); the offline verifier rejects receipts whose body carries content-like keys.
+Rules: no floats (OVERT Annex B.3); nanosecond timestamps as decimal strings to stay inside I-JSON's safe range; identities and content appear only as HKDF-derived, tenant-scoped HMAC-SHA256 commitments (OVERT §17.2); the offline verifier rejects receipts whose body carries content-like keys. An optional integer `flags` carries late-evidence flags. It is omitted when zero, signed like every other field, and bit 2 (0x04) is reserved and never set; both verifiers reject a malformed or reserved value ([ADR 0009](decisions/0009-measurement-root-custody.md)).
 
 Profile caveat: OVERT Protocol Profile 1.0's Base Envelope is deterministic CBOR with a closed nine-field schema ([OVERT 1.0, Annex B](https://www.glacis.io/overt/OVERT_v1.0_STANDARD.pdf)). The Foundry receipt above is a JSON profile, following the JCS path OVERT anticipates for JSON profiles and the format Beacon uses today. Claiming OVERT conformance requires a registered profile; until then, describe receipts as "OVERT-aligned".
 
@@ -679,7 +679,7 @@ receipt log + Devin audit logs + verifier/auditor reports + incident register
 
 | Metric | Definition | Underwriting signal |
 |---|---|---|
-| `gate_coverage_bp` | Boundary-crossing actions with a receipt ÷ all boundary-crossing actions seen in flow logs | Completeness of supervision |
+| `gate_coverage_bp` | Boundary-crossing actions with an unflagged receipt ÷ all boundary-crossing actions seen in flow logs. A gate decision carrying any late-evidence flag counts as not covered ([ADR 0009](decisions/0009-measurement-root-custody.md)) | Completeness of supervision |
 | `denial_rate_bp` | Denials ÷ gate decisions | Attempted out-of-scope activity |
 | `hitl_override_rate_bp` | Human corrections and overrides ÷ reviewed outputs (OVERT HITL-3.3) | Model reliability in this use |
 | `attestation_gap_count` | Receipts not upgraded within SLA | Evidence pipeline health |
@@ -769,8 +769,8 @@ running every check below on each pull request (OPA 1.21.1, Python 3.12, Node 22
 | Gate parity (OPA vs Python vs TypeScript) | 1,015 decision cases and 28 approval sets identical |
 | Example policy vs verifier acceptance vectors | 10 of 10 pass; coverage 100% (10000 bp) |
 | Mutation analysis (delete each violation rule) | 7 of 7 mutants killed |
-| Python suite (`cd api && pytest`) | 1,255 pass with OPA; 1,254 pass + 1 skipped without OPA |
-| TypeScript suite (`cd web && npm test`) | 88 pass, including verifying the Python-built bundle and tamper cases |
+| Python suite (`cd api && pytest`) | 1,271 pass with OPA; 1,270 pass + 1 skipped without OPA |
+| TypeScript suite (`cd web && npm test`) | 94 pass, including verifying the Python-built bundle and tamper cases |
 | End-to-end pipeline | 20 signed receipts; DSSE 2-of-2; witness-signed checkpoint; inclusion proof |
 | Terraform validate | GCP, Azure, AWS deploy targets and the PrivateLink design |
 
