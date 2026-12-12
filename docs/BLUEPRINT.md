@@ -491,6 +491,8 @@ Profile caveat: OVERT Protocol Profile 1.0's Base Envelope is deterministic CBOR
 | Pilot | Operator-signed receipts, witness co-signs checkpoints | Below AAL-4; operator-controlled |
 | Production | Notary operated outside Acme's trust boundary, two log monitors, binary measurement per OVERT §18 | Candidate for AAL-4 per control, pending qualified assessor |
 
+Open: the production row names no measurement-root holder. Changes proposed for OVERT 2.0 would make every Level 3 or Level 4 claim declare one, and whether an operator-held root still supports AAL-4 is an open steward decision. See [ADR 0009](decisions/0009-measurement-root-custody.md).
+
 ---
 
 ## 10. End-to-end policy generation workflow
