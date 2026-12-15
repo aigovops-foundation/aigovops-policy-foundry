@@ -106,6 +106,64 @@ def test_coverage_edge_cases():
         fe.contemporaneous_coverage_bp(_decisions(0, 0), boundary_actions_seen=1)
 
 
+EXPECTED_ABC = [(n, "ref-" + n) for n in "ABC"]
+
+
+def _attempts(*rows):
+    """Signed chain of gate decisions; each row is (attempt id, decision type, flags)."""
+    k = Ed25519PrivateKey.generate()
+    c = fe.ReceiptChain(signer=k, arbiter_id="a", tenant_id="t")
+    c.emit("session_open", {})
+    for i, (name, rtype, flags) in enumerate(rows):
+        c.emit(rtype, {"attempt_id": name, "input_commitment": "ref-" + name},
+               now_ns=1_797_336_000_000_000_000 + i, flags=flags)
+    assert fe.verify_chain(c.receipts, {fe.key_id(k.public_key()): k.public_key()}) == []
+    return c.receipts
+
+
+def _permits(names):
+    return _attempts(*[(n, "permit", 0) for n in names])
+
+
+@pytest.mark.parametrize("names, matched, bp, missing, unexpected, duplicates", [
+    ("ABC", 3, 10000, [], 0, []),
+    ("ABX", 2, 6666, ["C"], 1, []),
+    ("XYZ", 0, 0, ["A", "B", "C"], 3, []),
+    ("AAC", 2, 6666, ["B"], 0, ["A"]),
+])
+def test_attempt_coverage_matches_each_expected_attempt(names, matched, bp, missing, unexpected, duplicates):
+    rows = _permits(names)
+    r = fe.attempt_coverage(rows, EXPECTED_ABC)
+    assert (r["status"], r["expected"], r["matched"], r["coverage_bp"]) == ("measured", 3, matched, bp)
+    assert r["missing"] == missing and len(r["unexpected"]) == unexpected and r["duplicates"] == duplicates
+    # the count-only helper cannot tell these sets apart; that is why it is volume, not coverage
+    assert fe.contemporaneous_coverage_bp(rows, boundary_actions_seen=3) == 10000
+
+
+def test_attempt_coverage_without_inventory_or_with_an_empty_one():
+    assert fe.attempt_coverage(_permits("ABC"))["status"] == "unknown"
+    assert fe.attempt_coverage(_permits("ABC"))["coverage_bp"] is None
+    empty = fe.attempt_coverage(_permits(""), [])
+    assert (empty["status"], empty["expected"], empty["coverage_bp"]) == ("no_rate", 0, None)
+
+
+def test_attempt_coverage_withholds_late_and_disputed_attempts():
+    rows = _attempts(("A", "permit", 0), ("B", "permit", 1), ("C", "permit", 0), ("C", "denial", 0))
+    r = fe.attempt_coverage(rows, EXPECTED_ABC)
+    assert (r["matched"], r["coverage_bp"], r["late"], r["disputed"]) == (1, 3333, ["B"], ["C"])
+
+
+def test_attempt_coverage_needs_the_input_commitment_too():
+    rows = _permits("ABC")
+    r = fe.attempt_coverage(rows, [("A", "ref-A"), ("B", "other"), ("C", "ref-C")])
+    assert (r["matched"], r["missing"], len(r["unexpected"])) == (2, ["B"], 1)
+
+
+def test_attempt_coverage_rejects_a_repeated_inventory_entry():
+    with pytest.raises(ValueError):
+        fe.attempt_coverage(_permits("A"), [("A", "ref-A"), ("A", "ref-A")])
+
+
 @pytest.mark.parametrize("n", range(1, 33))
 def test_inclusion_proofs_all_sizes(n):
     leaves = [f"leaf{i}".encode() for i in range(n)]

@@ -2,6 +2,11 @@
 
 ## 0.1.0 (unreleased, incubating)
 
+- Add `attempt_coverage`, which matches each expected attempt by `attempt_id` and
+  `input_commitment` before crediting it: each attempt counts once, missing attempts stay in the
+  denominator, and unexpected, duplicate, disputed and late records are listed. No inventory gives
+  unknown coverage and an empty inventory gives no rate. `contemporaneous_coverage_bp` is documented
+  as a count-only (volume) ratio. Demo output is unchanged.
 - Receipts may carry an optional, signed `flags` field for late-evidence flags (omitted when zero;
   bit 2 reserved and refused). `gate_coverage_bp` is now computed from unflagged gate decisions
   instead of a fixed 10000, per ADR 0009 (still Proposed). Both bundle verifiers reject malformed or

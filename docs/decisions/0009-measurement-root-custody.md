@@ -45,8 +45,15 @@ The coverage part is implemented, behind this ADR's Proposed status:
   has no flow logs, so its denominator is the number of gate decisions; a deployment passes the
   count of boundary-crossing actions seen in its flow logs.
 - No Foundry code sets a flag yet, so demo output is unchanged (coverage 10000).
+- `attempt_coverage` matches gate decisions to an inventory of expected attempts by `attempt_id`
+  and `input_commitment`. Each attempt is credited at most once and only from unflagged records;
+  missing attempts stay in the denominator. With no inventory the result is unknown, and an empty
+  inventory has no rate. `contemporaneous_coverage_bp` compares counts only, so a set of
+  unrelated records can fill its numerator; treat it as volume, not coverage.
 
-Still open: naming the root holder in BLUEPRINT §9.4, and open questions 1 to 3 above. Flag values
+Still open: naming the root holder in BLUEPRINT §9.4, and open questions 1 to 3 above. Also open: the
+demo pipeline's gate decisions carry no attempt inventory, so the packet's `gate_coverage_bp` is
+still the count-only figure; reporting it as unknown would change the underwriting-packet schema. Flag values
 other than the reserved bit are not mapped to OVERT 2.0 until it is final.
 
 ## Agreed by

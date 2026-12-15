@@ -194,6 +194,9 @@ def contemporaneous_coverage_bp(receipts: list[dict], boundary_actions_seen: int
     A gate decision carrying any non-zero late-evidence flag is left out of the numerator
     (ADR 0009). ``boundary_actions_seen`` is the count of boundary-crossing actions; by default
     it is the number of gate decisions in ``receipts``. Actions inside Devin VMs are never counted.
+
+    This compares counts only; it does not match records to attempts, so other records can fill
+    the numerator. Use ``attempt_coverage`` when an inventory of expected attempts exists.
     """
     decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
     seen = len(decisions) if boundary_actions_seen is None else boundary_actions_seen
@@ -202,6 +205,63 @@ def contemporaneous_coverage_bp(receipts: list[dict], boundary_actions_seen: int
     if seen == 0:
         return 10000
     return sum(1 for r in decisions if not r.get("flags", 0)) * 10000 // seen
+
+
+def attempt_coverage(receipts: list[dict], expected_attempts=None) -> dict:
+    """Coverage of an inventory of expected attempts, matched one by one (ADR 0009, proposed).
+
+    ``expected_attempts`` is the inventory: ``(attempt_id, input_commitment)`` pairs, each listed
+    once. A gate decision counts toward an expected attempt only when its body carries the same
+    ``attempt_id`` and ``input_commitment`` and it has no late-evidence flag. Each expected attempt
+    is credited at most once, and missing attempts stay in the denominator.
+
+    - No inventory (``None``): coverage is unknown, so ``coverage_bp`` is ``None``.
+    - An empty inventory: a verified empty period has no rate, so ``coverage_bp`` is ``None``.
+    - Records outside the inventory are listed as ``unexpected``; extra records of an attempt
+      as ``duplicates``. An attempt whose timely records disagree on the decision is ``disputed``
+      and gets no credit. An attempt with only flagged records is ``late`` and gets no credit.
+
+    A count of actions alone is volume, not an inventory; use ``contemporaneous_coverage_bp``
+    for that and label it as volume. Timing and inventory provenance are for the reviewer.
+    """
+    decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
+    report: dict = {"expected": None, "matched": 0, "coverage_bp": None, "missing": [],
+                    "unexpected": [], "duplicates": [], "disputed": [], "late": []}
+    if expected_attempts is None:
+        report["status"] = "unknown"
+        return report
+    expected = [(str(a), str(c)) for a, c in expected_attempts]
+    if len(set(expected)) != len(expected):
+        raise ValueError("expected_attempts lists an attempt more than once")
+    wanted = set(expected)
+    timely: dict = {}
+    late: set = set()
+    for r in decisions:
+        body = r.get("body") or {}
+        key = (str(body.get("attempt_id")), str(body.get("input_commitment")))
+        if key not in wanted:
+            report["unexpected"].append(r.get("counter"))
+        elif r.get("flags", 0):
+            late.add(key)
+        else:
+            timely.setdefault(key, []).append(r)
+    for key in expected:
+        rows = timely.get(key, [])
+        if not rows:
+            (report["late"] if key in late else report["missing"]).append(key[0])
+        elif len({r["type"] for r in rows}) > 1:
+            report["disputed"].append(key[0])
+        else:
+            report["matched"] += 1
+            if len(rows) > 1:
+                report["duplicates"].append(key[0])
+    report["expected"] = len(expected)
+    if expected:
+        report["coverage_bp"] = report["matched"] * 10000 // len(expected)
+        report["status"] = "measured"
+    else:
+        report["status"] = "no_rate"
+    return report
 
 
 def verify_chain(receipts: list[dict], pubkeys: dict[str, Ed25519PublicKey]) -> list[str]:
