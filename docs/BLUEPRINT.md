@@ -49,7 +49,7 @@ Three things make the system trustworthy rather than merely automated:
 - Test-first independence. The verifier's acceptance tests are committed and receipted before the writer's draft is visible, so tests cannot be shaped to fit the policy.
 - Human-only authority. Approval needs two distinct authorized humans, neither of whom is the requester. A third human, the signing officer, signs with a KMS key gated by MFA. No agent holds approve or sign rights; the gate escalates those requests to people.
 
-The reference implementation runs end to end on a laptop: 25 of 25 gate policy tests pass, 10 of 10 acceptance tests pass on the example policy with 100% rule coverage and 7 of 7 mutants killed, 1,279 Python tests pass (evidence, tamper detection, a gate parity corpus of 1,015 decisions and 28 approval sets, API end to end), the Terraform validates, and the produced bundle verifies offline in Python and in the browser.
+The reference implementation runs end to end on a laptop: 25 of 25 gate policy tests pass, 10 of 10 acceptance tests pass on the example policy with 100% rule coverage and 7 of 7 mutants killed, 1,294 Python tests pass (evidence, tamper detection, a gate parity corpus of 1,015 decisions and 28 approval sets, API end to end), the Terraform validates, and the produced bundle verifies offline in Python and in the browser.
 
 ---
 
@@ -679,7 +679,8 @@ receipt log + Devin audit logs + verifier/auditor reports + incident register
 
 | Metric | Definition | Underwriting signal |
 |---|---|---|
-| `gate_coverage_bp` | Boundary-crossing actions with an unflagged receipt ÷ all boundary-crossing actions seen in flow logs. A gate decision carrying any late-evidence flag counts as not covered ([ADR 0009](decisions/0009-measurement-root-custody.md)) | Completeness of supervision |
+| `gate_coverage` | Status (`rate`, `unknown` or `no_rate`), numerator, denominator, denominator source and bp. Numerator: boundary-crossing actions with an unflagged receipt; a gate decision carrying any late-evidence flag counts as not covered. Denominator: boundary-crossing actions from a named source (`independent_inventory`, `operator_inventory` or `demo_counter`), never the receipts; none supplied means `unknown`, zero means `no_rate` ([ADR 0009](decisions/0009-measurement-root-custody.md)) | Completeness of supervision |
+| `gate_coverage_bp` | Legacy integer for older readers: equals `gate_coverage.bp` when it is a rate, otherwise a count-only figure that the packet's limitations mark as not a coverage rate | None on its own |
 | `denial_rate_bp` | Denials ÷ gate decisions | Attempted out-of-scope activity |
 | `hitl_override_rate_bp` | Human corrections and overrides ÷ reviewed outputs (OVERT HITL-3.3) | Model reliability in this use |
 | `attestation_gap_count` | Receipts not upgraded within SLA | Evidence pipeline health |
@@ -769,7 +770,7 @@ running every check below on each pull request (OPA 1.21.1, Python 3.12, Node 22
 | Gate parity (OPA vs Python vs TypeScript) | 1,015 decision cases and 28 approval sets identical |
 | Example policy vs verifier acceptance vectors | 10 of 10 pass; coverage 100% (10000 bp) |
 | Mutation analysis (delete each violation rule) | 7 of 7 mutants killed |
-| Python suite (`cd api && pytest`) | 1,279 pass with OPA; 1,278 pass + 1 skipped without OPA |
+| Python suite (`cd api && pytest`) | 1,294 pass with OPA; 1,293 pass + 1 skipped without OPA |
 | TypeScript suite (`cd web && npm test`) | 94 pass, including verifying the Python-built bundle and tamper cases |
 | End-to-end pipeline | 20 signed receipts; DSSE 2-of-2; witness-signed checkpoint; inclusion proof |
 | Terraform validate | GCP, Azure, AWS deploy targets and the PrivateLink design |

@@ -188,23 +188,87 @@ class ReceiptChain:
         return "\n".join(json.dumps(r, sort_keys=True) for r in self.receipts) + "\n"
 
 
-def contemporaneous_coverage_bp(receipts: list[dict], boundary_actions_seen: int | None = None) -> int:
-    """gate_coverage_bp: unflagged gate decisions per boundary-crossing action, in basis points.
+GATE_COVERAGE_SOURCES = ("independent_inventory", "operator_inventory", "demo_counter")
+GATE_COVERAGE_KEYS = ("status", "numerator", "denominator", "denominator_source", "bp")
 
-    A gate decision carrying any non-zero late-evidence flag is left out of the numerator
-    (ADR 0009). ``boundary_actions_seen`` is the count of boundary-crossing actions; by default
-    it is the number of gate decisions in ``receipts``. Actions inside Devin VMs are never counted.
 
-    This compares counts only; it does not match records to attempts, so other records can fill
-    the numerator. Use ``attempt_coverage`` when an inventory of expected attempts exists.
+def _timely_and_seen(receipts: list[dict], boundary_actions_seen: int) -> tuple[int, int]:
+    if isinstance(boundary_actions_seen, bool) or not isinstance(boundary_actions_seen, int) \
+            or boundary_actions_seen < 0:
+        raise ValueError("boundary_actions_seen must be a non-negative integer")
+    decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
+    if boundary_actions_seen < len(decisions):
+        raise ValueError("boundary_actions_seen is smaller than the number of gate decisions")
+    return sum(1 for r in decisions if not r.get("flags", 0)), boundary_actions_seen
+
+
+def contemporaneous_coverage(receipts: list[dict], boundary_actions_seen: int | None = None,
+                             denominator_source: str | None = None) -> dict:
+    """Gate coverage as a signed-packet statement: status, numerator, denominator, source, bp.
+
+    The numerator is the number of unflagged gate decisions (``permit``, ``denial``,
+    ``escalation``); a decision carrying any late-evidence flag never counts (ADR 0009). The
+    denominator is never taken from the receipts themselves:
+
+    - no ``boundary_actions_seen``: ``unknown``, with null denominator, source and bp;
+    - ``boundary_actions_seen == 0``: ``no_rate`` (a confirmed empty period), with null bp;
+    - otherwise ``rate``, with ``bp = numerator * 10000 // denominator``.
+
+    A known denominator must name where it came from: ``independent_inventory``,
+    ``operator_inventory`` or ``demo_counter``. A demo counter is instrumentation, not an
+    inventory. Actions inside Devin VMs are never counted.
     """
     decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
-    seen = len(decisions) if boundary_actions_seen is None else boundary_actions_seen
-    if seen < len(decisions):
-        raise ValueError("boundary_actions_seen is smaller than the number of gate decisions")
+    if boundary_actions_seen is None:
+        if denominator_source is not None:
+            raise ValueError("denominator_source given without a denominator")
+        return {"status": "unknown", "numerator": sum(1 for r in decisions if not r.get("flags", 0)),
+                "denominator": None, "denominator_source": None, "bp": None}
+    if denominator_source not in GATE_COVERAGE_SOURCES:
+        raise ValueError("denominator_source must be one of " + ", ".join(GATE_COVERAGE_SOURCES))
+    timely, seen = _timely_and_seen(receipts, boundary_actions_seen)
     if seen == 0:
-        return 10000
-    return sum(1 for r in decisions if not r.get("flags", 0)) * 10000 // seen
+        return {"status": "no_rate", "numerator": 0, "denominator": 0,
+                "denominator_source": denominator_source, "bp": None}
+    return {"status": "rate", "numerator": timely, "denominator": seen,
+            "denominator_source": denominator_source, "bp": timely * 10000 // seen}
+
+
+def validate_gate_coverage(gc: object) -> dict:
+    """Reject a gate-coverage statement whose status, counts and bp do not agree."""
+    def count(v: object) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    if not isinstance(gc, dict) or set(gc) != set(GATE_COVERAGE_KEYS):
+        raise ValueError("gate_coverage must have exactly " + ", ".join(GATE_COVERAGE_KEYS))
+    status, num, den, src, bp = (gc[k] for k in GATE_COVERAGE_KEYS)
+    if not count(num):
+        raise ValueError("gate_coverage numerator must be a non-negative integer")
+    if status == "unknown":
+        ok = den is None and src is None and bp is None
+    elif status == "no_rate":
+        ok = den == 0 and count(den) and num == 0 and src in GATE_COVERAGE_SOURCES and bp is None
+    elif status == "rate":
+        ok = (count(den) and den > 0 and num <= den and src in GATE_COVERAGE_SOURCES
+              and count(bp) and bp == num * 10000 // den)
+    else:
+        ok = False
+    if not ok:
+        raise ValueError(f"gate_coverage status {status!r} does not match its counts")
+    return gc
+
+
+def contemporaneous_coverage_bp(receipts: list[dict], boundary_actions_seen: int | None = None) -> int | None:
+    """Unflagged gate decisions per boundary-crossing action, in basis points, or None.
+
+    Returns None when no count is given (coverage unknown) or the count is zero (no rate); it
+    never infers a denominator from the receipts. This compares counts only; it does not match
+    records to attempts, so other records can fill the numerator. Use ``attempt_coverage`` when an
+    inventory of expected attempts exists, and ``contemporaneous_coverage`` for the packet.
+    """
+    if boundary_actions_seen is None:
+        return None
+    timely, seen = _timely_and_seen(receipts, boundary_actions_seen)
+    return timely * 10000 // seen if seen else None
 
 
 def attempt_coverage(receipts: list[dict], expected_attempts=None) -> dict:
@@ -221,8 +285,8 @@ def attempt_coverage(receipts: list[dict], expected_attempts=None) -> dict:
       as ``duplicates``. An attempt whose timely records disagree on the decision is ``disputed``
       and gets no credit. An attempt with only flagged records is ``late`` and gets no credit.
 
-    A count of actions alone is volume, not an inventory; use ``contemporaneous_coverage_bp``
-    for that and label it as volume. Timing and inventory provenance are for the reviewer.
+    A count of actions alone is volume, not an inventory; use ``contemporaneous_coverage``
+    for that and name its source. Timing and inventory provenance are for the reviewer.
     """
     decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
     report: dict = {"expected": None, "matched": 0, "coverage_bp": None, "missing": [],
@@ -258,7 +322,7 @@ def attempt_coverage(receipts: list[dict], expected_attempts=None) -> dict:
     report["expected"] = len(expected)
     if expected:
         report["coverage_bp"] = report["matched"] * 10000 // len(expected)
-        report["status"] = "measured"
+        report["status"] = "rate"
     else:
         report["status"] = "no_rate"
     return report

@@ -2,6 +2,15 @@
 
 ## 0.1.0 (unreleased, incubating)
 
+- The underwriting packet now carries `metrics.gate_coverage`: status (`rate`, `unknown` or
+  `no_rate`), numerator, denominator, denominator source and bp, inside the signed packet (ADR 0009,
+  OVERT RC2 council P2, step 1). The denominator never comes from the receipts: a run with no
+  inventory reports `unknown`, a confirmed empty period `no_rate`, and only an explicit demo mode
+  (`--demo-counter`, used by `scripts/build_demo_data.py`) reports a rate, labelled `demo_counter`.
+  `validate_gate_coverage` rejects inconsistent statements. `contemporaneous_coverage_bp` returns
+  None instead of inferring a denominator, and `attempt_coverage` reports `rate` instead of
+  `measured`. `gate_coverage_bp` stays an integer for older readers, with a limitation saying when it
+  is only a legacy count-only figure. Verifier and dashboard changes come in a second step.
 - Add `attempt_coverage`, which matches each expected attempt by `attempt_id` and
   `input_commitment` before crediting it: each attempt counts once, missing attempts stay in the
   denominator, and unexpected, duplicate, disputed and late records are listed. No inventory gives

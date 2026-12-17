@@ -93,17 +93,64 @@ def _decisions(*flags):
 
 
 def test_coverage_counts_unflagged_gate_decisions_only():
-    assert fe.contemporaneous_coverage_bp(_decisions(0, 0, 0, 0)) == 10000
-    assert fe.contemporaneous_coverage_bp(_decisions(0, 1, 0, 0)) == 7500
-    assert fe.contemporaneous_coverage_bp(_decisions(2, 1, 0, 0)) == 5000
+    assert fe.contemporaneous_coverage_bp(_decisions(0, 0, 0, 0), boundary_actions_seen=4) == 10000
+    assert fe.contemporaneous_coverage_bp(_decisions(0, 1, 0, 0), boundary_actions_seen=4) == 7500
+    assert fe.contemporaneous_coverage_bp(_decisions(2, 1, 0, 0), boundary_actions_seen=4) == 5000
     assert fe.contemporaneous_coverage_bp(_decisions(0, 1, 0, 0), boundary_actions_seen=5) == 6000
 
 
 def test_coverage_edge_cases():
-    assert fe.contemporaneous_coverage_bp(_decisions()) == 10000
+    assert fe.contemporaneous_coverage_bp(_decisions()) is None
+    assert fe.contemporaneous_coverage_bp(_decisions(), boundary_actions_seen=0) is None
     assert fe.contemporaneous_coverage_bp(_decisions(), boundary_actions_seen=3) == 0
+    for bad in (1, -1, True, "4", 2.0):
+        with pytest.raises(ValueError):
+            fe.contemporaneous_coverage_bp(_decisions(0, 0), boundary_actions_seen=bad)
+
+
+def test_buyer_coverage_never_infers_denominator_from_receipts():
+    for rows in (_decisions(0), _decisions(0, 1), _decisions(1), _decisions()):
+        assert fe.contemporaneous_coverage_bp(rows) is None
+        gc = fe.contemporaneous_coverage(rows)
+        assert (gc["status"], gc["denominator"], gc["denominator_source"], gc["bp"]) == ("unknown", None, None, None)
+    # two timely decisions out of three counted demo attempts (flags 0, 1, 0)
+    gc = fe.contemporaneous_coverage(_decisions(0, 1, 0), 3, "demo_counter")
+    assert gc == {"status": "rate", "numerator": 2, "denominator": 3, "denominator_source": "demo_counter", "bp": 6666}
     with pytest.raises(ValueError):
-        fe.contemporaneous_coverage_bp(_decisions(0, 0), boundary_actions_seen=1)
+        fe.contemporaneous_coverage(_decisions(0), 1)  # a known denominator must name its source
+    with pytest.raises(ValueError):
+        fe.contemporaneous_coverage(_decisions(0), 1, "receipts")
+    with pytest.raises(ValueError):
+        fe.contemporaneous_coverage(_decisions(0), None, "demo_counter")
+
+
+def test_buyer_coverage_distinguishes_empty_from_zero_timely():
+    empty = fe.contemporaneous_coverage(_decisions(), 0, "independent_inventory")
+    assert empty == {"status": "no_rate", "numerator": 0, "denominator": 0,
+                     "denominator_source": "independent_inventory", "bp": None}
+    zero = fe.contemporaneous_coverage(_decisions(), 3, "independent_inventory")
+    assert zero == {"status": "rate", "numerator": 0, "denominator": 3,
+                    "denominator_source": "independent_inventory", "bp": 0}
+    late = fe.contemporaneous_coverage(_decisions(1, 2, 1), 3, "operator_inventory")
+    assert (late["status"], late["numerator"], late["bp"]) == ("rate", 0, 0)  # late never counts as timely
+    for gc in (empty, zero, late, fe.contemporaneous_coverage(_decisions(0))):
+        assert fe.validate_gate_coverage(gc) is gc
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "rate"},                                    # unknown dressed up as a rate
+    {"bp": 10000},                                         # unknown with a percentage
+    {"status": "no_rate", "denominator": 0},               # no_rate without a source
+    {"status": "rate", "denominator": 3, "denominator_source": "demo_counter", "bp": 6667},  # wrong floor
+    {"status": "rate", "denominator": 1, "denominator_source": "demo_counter", "bp": 10000},  # numerator > denominator
+    {"status": "rate", "denominator": 3, "denominator_source": "receipts", "bp": 6666},       # unnamed source
+    {"numerator": True},
+    {"extra": 1},
+])
+def test_gate_coverage_rejects_inconsistent_statements(change):
+    gc = dict(fe.contemporaneous_coverage(_decisions(0, 1, 0)), **change)
+    with pytest.raises(ValueError):
+        fe.validate_gate_coverage(gc)
 
 
 EXPECTED_ABC = [(n, "ref-" + n) for n in "ABC"]
@@ -134,7 +181,7 @@ def _permits(names):
 def test_attempt_coverage_matches_each_expected_attempt(names, matched, bp, missing, unexpected, duplicates):
     rows = _permits(names)
     r = fe.attempt_coverage(rows, EXPECTED_ABC)
-    assert (r["status"], r["expected"], r["matched"], r["coverage_bp"]) == ("measured", 3, matched, bp)
+    assert (r["status"], r["expected"], r["matched"], r["coverage_bp"]) == ("rate", 3, matched, bp)
     assert r["missing"] == missing and len(r["unexpected"]) == unexpected and r["duplicates"] == duplicates
     # the count-only helper cannot tell these sets apart; that is why it is volume, not coverage
     assert fe.contemporaneous_coverage_bp(rows, boundary_actions_seen=3) == 10000
@@ -205,10 +252,56 @@ def test_bundle_verifies(bundle):
     assert r.returncode == 0, r.stdout
 
 
+def _packet_and_receipts(d):
+    packet = json.loads((d / "underwriting_packet.json").read_text())
+    receipts = [json.loads(l) for l in (d / "receipts.ndjson").read_text().splitlines() if l.strip()]
+    return packet, receipts
+
+
 def test_packet_coverage_comes_from_receipts(bundle):
-    packet = json.loads((bundle / "underwriting_packet.json").read_text())
-    receipts = [json.loads(l) for l in (bundle / "receipts.ndjson").read_text().splitlines() if l.strip()]
-    assert packet["metrics"]["gate_coverage_bp"] == fe.contemporaneous_coverage_bp(receipts) == 10000
+    packet, receipts = _packet_and_receipts(bundle)
+    decisions = sum(r["type"] in fe.GATE_DECISION_TYPES for r in receipts)
+    # legacy integer for older readers: count-only, and labelled as such in the limitations
+    assert packet["metrics"]["gate_coverage_bp"] == fe.contemporaneous_coverage_bp(receipts, decisions) == 10000
+    assert any("legacy count-only" in s for s in packet["limitations"])
+
+
+def test_pipeline_without_inventory_reports_unknown(bundle):
+    packet, receipts = _packet_and_receipts(bundle)
+    gc = fe.validate_gate_coverage(packet["metrics"]["gate_coverage"])
+    assert (gc["status"], gc["denominator"], gc["denominator_source"], gc["bp"]) == ("unknown", None, None, None)
+    assert gc == fe.contemporaneous_coverage(receipts)
+    assert _verify(bundle).returncode == 0
+
+
+@pytest.fixture(scope="module")
+def demo_bundle(tmp_path_factory):
+    out = tmp_path_factory.mktemp("demo") / "bundle"
+    pipeline.run(out, demo_counter=True)
+    return out
+
+
+def test_demo_packet_labels_counter(demo_bundle):
+    packet, receipts = _packet_and_receipts(demo_bundle)
+    gc = fe.validate_gate_coverage(packet["metrics"]["gate_coverage"])
+    decisions = sum(r["type"] in fe.GATE_DECISION_TYPES for r in receipts)
+    assert gc == {"status": "rate", "numerator": decisions, "denominator": decisions,
+                  "denominator_source": "demo_counter", "bp": 10000}
+    assert packet["metrics"]["gate_coverage_bp"] == gc["bp"]
+    assert any("demo_counter" in s for s in packet["limitations"])
+    assert _verify(demo_bundle).returncode == 0
+
+
+@pytest.mark.parametrize("field, value", [("denominator_source", "independent_inventory"),
+                                          ("status", "unknown"), ("denominator", 99)])
+def test_coverage_statement_is_sealed(demo_bundle, tmp_path, field, value):
+    d = tmp_path / "b"
+    shutil.copytree(demo_bundle, d)
+    packet = json.loads((d / "underwriting_packet.json").read_text())
+    packet["metrics"]["gate_coverage"][field] = value
+    (d / "underwriting_packet.json").write_text(json.dumps(packet, indent=2))
+    r = _verify(d)
+    assert r.returncode != 0 and "FAIL underwriting-packet" in r.stdout
 
 
 def test_mutation_kills_all_rules(bundle):

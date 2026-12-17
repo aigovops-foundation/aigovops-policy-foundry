@@ -40,21 +40,44 @@ The coverage part is implemented, behind this ADR's Proposed status:
   so unflagged receipts keep their exact bytes, and it is covered by the receipt signature. Bit 2
   (0x04) is reserved; `ReceiptChain.emit` refuses it, and both bundle verifiers reject a malformed
   or reserved value.
-- `gate_coverage_bp` is computed by `contemporaneous_coverage_bp` from unflagged gate decisions
-  (`permit`, `denial`, `escalation`) instead of a fixed 10000 (BLUEPRINT §13.3). The demo pipeline
-  has no flow logs, so its denominator is the number of gate decisions; a deployment passes the
-  count of boundary-crossing actions seen in its flow logs.
-- No Foundry code sets a flag yet, so demo output is unchanged (coverage 10000).
+- The numerator of gate coverage is the number of unflagged gate decisions (`permit`, `denial`,
+  `escalation`); a decision with any late-evidence flag never counts (BLUEPRINT §13.3).
+- The denominator never comes from the receipts. The signed packet carries
+  `metrics.gate_coverage` with `status` (`rate`, `unknown` or `no_rate`), `numerator`,
+  `denominator`, `denominator_source` and `bp`. With no count the status is `unknown` and the
+  denominator, source and bp are null. A count of 0 is `no_rate` (a confirmed empty period, bp
+  null). A positive count gives a `rate` with `bp = floor(numerator × 10000 / denominator)`. A
+  known denominator names its source: `independent_inventory`, `operator_inventory` or
+  `demo_counter`. `validate_gate_coverage` rejects a statement whose status, counts and bp disagree.
+  The statement sits inside the packet, so changing it after sealing breaks the packet's binding to
+  its signed, checkpointed receipt and the bundle fails verification.
+- The demo pipeline has no inventory, so its coverage is `unknown`. Only with an explicit demo
+  mode (`run(..., demo_counter=True)`, `foundry-demo --demo-counter`, used by
+  `scripts/build_demo_data.py`) does it count gate calls before each receipt is written and report a
+  rate labelled `demo_counter`. A demo counter is instrumentation, not an independent inventory, and
+  the packet's limitations say so.
+- `gate_coverage_bp` stays an integer so older readers keep working. When `gate_coverage` has a
+  rate it is the same number; otherwise it is the legacy count-only figure (unflagged gate
+  decisions ÷ gate decisions), and the packet's limitations say it is not a coverage rate. A legacy
+  integer is not evidence of an independently established population.
+- `contemporaneous_coverage_bp` returns None when it is given no count (unknown) or a count of 0 (no
+  rate); it no longer infers a denominator or returns 10000 for an empty period.
+- No Foundry code sets a flag yet. The committed demo bundle has not been regenerated in this
+  change, so it is still a legacy packet without `gate_coverage`; it verifies as before.
 - `attempt_coverage` matches gate decisions to an inventory of expected attempts by `attempt_id`
   and `input_commitment`. Each attempt is credited at most once and only from unflagged records;
   missing attempts stay in the denominator. With no inventory the result is unknown, and an empty
-  inventory has no rate. `contemporaneous_coverage_bp` compares counts only, so a set of
-  unrelated records can fill its numerator; treat it as volume, not coverage.
+  inventory has no rate. It reports the same status words (`rate`, `unknown`, `no_rate`).
+  `contemporaneous_coverage_bp` compares counts only, so a set of unrelated records can fill its
+  numerator; treat it as volume, not coverage.
 
-Still open: naming the root holder in BLUEPRINT §9.4, and open questions 1 to 3 above. Also open: the
-demo pipeline's gate decisions carry no attempt inventory, so the packet's `gate_coverage_bp` is
-still the count-only figure; reporting it as unknown would change the underwriting-packet schema. Flag values
-other than the reserved bit are not mapped to OVERT 2.0 until it is final.
+Still open: naming the root holder in BLUEPRINT §9.4, and open questions 1 to 3 above. Also open,
+as a second step for the compatibility rollout: bump the underwriting-packet schema version; have
+both bundle verifiers check `gate_coverage` with the same rules as `validate_gate_coverage` and show
+Unknown, No rate or k of n (marking a demo counter); show an integer-only legacy packet's coverage as
+legacy-unverified with no percentage; and allow a null `gate_coverage_bp` only when the status is
+not a rate. Until then the Underwriting page still shows `gate_coverage_bp`. Flag values other than
+the reserved bit are not mapped to OVERT 2.0 until it is final.
 
 ## Agreed by
 - [ ] Maintainers  - [ ] Review Circle (conflict disclosures recorded)

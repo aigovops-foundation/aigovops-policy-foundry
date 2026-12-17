@@ -129,7 +129,13 @@ def pub_raw_hex(k: Ed25519PrivateKey) -> str:
     return k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
 
 
-def run(out: pathlib.Path, engine: str = "auto") -> dict:
+def run(out: pathlib.Path, engine: str = "auto", demo_counter: bool = False) -> dict:
+    """Run the demo pipeline into ``out``.
+
+    ``demo_counter`` makes the gate count boundary-crossing actions before each receipt is
+    written and uses that count as the coverage denominator, labelled ``demo_counter``. Without
+    it the packet's gate coverage is ``unknown``: the demo has no independent inventory.
+    """
     if out.exists():
         shutil.rmtree(out)
     (out / "artifacts").mkdir(parents=True)
@@ -152,6 +158,7 @@ def run(out: pathlib.Path, engine: str = "auto") -> dict:
     log: list[str] = []
     events: list[dict] = []
     engines: set[str] = set()
+    boundary_actions = 0  # demo counter: bumped before the gate decides or any receipt is written
 
     chain.emit("session_open", {
         "request_id": REQ, "requester": who("u-patel"),
@@ -161,6 +168,8 @@ def run(out: pathlib.Path, engine: str = "auto") -> dict:
     })
 
     def gated(agent: str, action: str, target: str | None = None, **extra) -> str:
+        nonlocal boundary_actions
+        boundary_actions += 1
         note = extra.pop("_note", None)
         inp = {"agent": agent, "action": action, **({"target": target} if target else {}), **extra}
         d, used = gt.decide(inp, engine)
@@ -312,6 +321,16 @@ def run(out: pathlib.Path, engine: str = "auto") -> dict:
     # ---- 7. underwriting evidence packet -----------------------------------------------
     types = [r["type"] for r in chain.receipts]
     gate_decisions = sum(t in ("permit", "denial", "escalation") for t in types)
+    # ADR 0009: the denominator never comes from the receipts. Only an explicit demo counter (or,
+    # in a deployment, an inventory with its source) gives a rate; otherwise coverage is unknown.
+    gate_coverage = fe.validate_gate_coverage(fe.contemporaneous_coverage(
+        chain.receipts, boundary_actions if demo_counter else None, "demo_counter" if demo_counter else None))
+    coverage_note = (
+        "Gate coverage counts boundary-crossing actions with the demo's own instrumented counter "
+        "(denominator_source demo_counter); that is not an independent inventory."
+        if demo_counter else
+        "Gate coverage is unknown: no inventory of boundary-crossing actions was supplied. "
+        "gate_coverage_bp is a legacy count-only figure for older readers, not a coverage rate.")
     packet = {
         "tenant": TENANT, "period": {"start": "2026-07-01", "end": "2026-09-30"},
         "system_inventory": [{"system": "governed-policy-foundry", "agents": 4, "devin_deployment": "customer-dedicated"}],
@@ -319,8 +338,12 @@ def run(out: pathlib.Path, engine: str = "auto") -> dict:
                     "accountability": 9000, "society": 5000},
         "metrics": {
             # of boundary-crossing actions, counting only unflagged gate decisions (ADR 0009);
-            # in-VM actions are NOT covered
-            "gate_coverage_bp": fe.contemporaneous_coverage_bp(chain.receipts),
+            # in-VM actions are NOT covered. gate_coverage carries status, counts and source;
+            # gate_coverage_bp stays an integer for older readers (legacy count-only figure
+            # unless gate_coverage has a rate).
+            "gate_coverage": gate_coverage,
+            "gate_coverage_bp": (gate_coverage["bp"] if gate_coverage["status"] == "rate"
+                                 else fe.contemporaneous_coverage_bp(chain.receipts, gate_decisions)),
             "denial_rate_bp": types.count("denial") * 10000 // gate_decisions,
             "hitl_override_rate_bp": 0, "attestation_gap_count": types.count("attestation_gap"),
             "median_review_latency_s": 0,
@@ -330,6 +353,7 @@ def run(out: pathlib.Path, engine: str = "auto") -> dict:
             "Receipts are operator-signed; no independent notary yet (below OVERT AAL-4).",
             "Commands inside Devin VMs are not intercepted; only actions crossing customer conduits are gated.",
             "Pillar scores are self-assessed control coverage, not an AIUC-1 certification result.",
+            coverage_note,
         ],
         "receipt_log_root": "see checkpoint.json", "risk_tier": "T3",
     }
@@ -385,9 +409,12 @@ def cli() -> None:
     ap.add_argument("--out", default="out/bundle-REQ-1042")
     ap.add_argument("--engine", default="auto", choices=["auto", "opa", "python"])
     ap.add_argument("--json", action="store_true", help="also write bundle.json next to the bundle")
+    ap.add_argument("--demo-counter", action="store_true",
+                    help="use the demo's instrumented gate counter as the coverage denominator "
+                         "(labelled demo_counter; not an inventory)")
     a = ap.parse_args()
     try:
-        r = run(pathlib.Path(a.out), a.engine)
+        r = run(pathlib.Path(a.out), a.engine, a.demo_counter)
     except VerifierError as e:
         raise SystemExit(f"foundry-demo: verifier inconclusive: {e}") from e
     if a.json:
