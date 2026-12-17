@@ -69,12 +69,14 @@ export function verifyInclusion(entry: Uint8Array, index: number, size: number, 
 }
 
 // ---------------------------------------------------------------- bundle verification
-export type Receipt = { [k: string]: Json } & { counter: number; type: string; key_id: string; prev: string; sig: string; body: { [k: string]: Json }; ts_ns: string };
+export type Receipt = { [k: string]: Json } & { counter: number; type: string; key_id: string; prev: string; sig: string; body: { [k: string]: Json }; ts_ns: string; flags?: number };
 export type Check = { name: string; ok: boolean; detail: string };
 export type ReceiptStatus = { counter: number; sigOk: boolean; chainOk: boolean; counterOk: boolean };
 export type Bundle = { format: string; files: Record<string, string> };
 export type VerifyResult = { ok: boolean; checks: Check[]; receipts: Receipt[]; receiptStatus: ReceiptStatus[] };
 
+// Late-evidence flags (ADR 0009): bit 2 is reserved by the proposed OVERT 2.0 §21.5 change.
+const RESERVED_FLAG_BITS = 0x04;
 const FORBIDDEN_BODY_KEYS = ["prompt", "response", "content", "raw", "email", "password", "secret"];
 
 function objectFields(v: any, strings: string[] = [], objects: string[] = [], arrays: string[] = []): asserts v is Record<string, any> {
@@ -99,6 +101,10 @@ export function parseReceipts(ndjson: string): Receipt[] {
     objectFields(r, ["type", "key_id", "prev", "sig", "ts_ns"], ["body"]);
     integer(r.counter, 1);
     if (!/^[0-9]{1,30}$/.test(r.ts_ns)) throw new Error("Invalid receipt timestamp");
+    if ("flags" in r) {
+      integer(r.flags);
+      if (r.flags & RESERVED_FLAG_BITS) throw new Error("Reserved receipt flag bit set");
+    }
     if ("request_id" in r.body) objectFields(r.body, ["request_id"]);
     for (const k of ["approvers", "signers", "parent_scope", "child_scope"]) {
       if (k in r.body && (!Array.isArray(r.body[k]) || r.body[k].some((s: unknown) => typeof s !== "string"))) throw new Error("Invalid receipt body array");

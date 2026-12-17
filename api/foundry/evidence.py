@@ -135,6 +135,14 @@ RECEIPT_TYPES = {
     "attestation_gap",                            # ATT-3.4
 }
 
+# Gate decisions: the receipts that count toward gate_coverage_bp (BLUEPRINT §13.3).
+GATE_DECISION_TYPES = ("permit", "denial", "escalation")
+
+# Late-evidence flags (ADR 0009). A receipt with any non-zero flag is left out of
+# contemporaneous coverage. Bit 2 (0x04) is reserved by the proposed OVERT 2.0 §21.5
+# change and is never assigned here. Proposed text only: OVERT 2.0 comments close 2 January 2027.
+RESERVED_FLAG_BITS = 0x04
+
 
 @dataclass
 class ReceiptChain:
@@ -146,9 +154,13 @@ class ReceiptChain:
     prev_hash: str = "0" * 64
     receipts: list[dict] = field(default_factory=list)
 
-    def emit(self, rtype: str, body: dict, now_ns: int | None = None) -> dict:
+    def emit(self, rtype: str, body: dict, now_ns: int | None = None, flags: int = 0) -> dict:
         if rtype not in RECEIPT_TYPES:
             raise ValueError(f"unknown receipt type {rtype}")
+        if isinstance(flags, bool) or not isinstance(flags, int) or flags < 0:
+            raise ValueError("flags must be a non-negative integer")
+        if flags & RESERVED_FLAG_BITS:
+            raise ValueError("flags bit 2 (0x04) is reserved and must not be set")
         now_ns = now_ns if now_ns is not None else time.time_ns()
         self.counter += 1
         unsigned = {
@@ -163,6 +175,8 @@ class ReceiptChain:
             "key_id": key_id(self.signer.public_key()),
             "body": body,
         }
+        if flags:  # omitted when zero, so unflagged receipts keep their exact bytes
+            unsigned["flags"] = flags
         canon = jcs(unsigned)
         sig = self.signer.sign(canon)
         receipt = dict(unsigned, sig=b64(sig))
@@ -172,6 +186,146 @@ class ReceiptChain:
 
     def ndjson(self) -> str:
         return "\n".join(json.dumps(r, sort_keys=True) for r in self.receipts) + "\n"
+
+
+GATE_COVERAGE_SOURCES = ("independent_inventory", "operator_inventory", "demo_counter")
+GATE_COVERAGE_KEYS = ("status", "numerator", "denominator", "denominator_source", "bp")
+
+
+def _timely_and_seen(receipts: list[dict], boundary_actions_seen: int) -> tuple[int, int]:
+    if isinstance(boundary_actions_seen, bool) or not isinstance(boundary_actions_seen, int) \
+            or boundary_actions_seen < 0:
+        raise ValueError("boundary_actions_seen must be a non-negative integer")
+    decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
+    if boundary_actions_seen < len(decisions):
+        raise ValueError("boundary_actions_seen is smaller than the number of gate decisions")
+    return sum(1 for r in decisions if not r.get("flags", 0)), boundary_actions_seen
+
+
+def contemporaneous_coverage(receipts: list[dict], boundary_actions_seen: int | None = None,
+                             denominator_source: str | None = None) -> dict:
+    """Gate coverage as a signed-packet statement: status, numerator, denominator, source, bp.
+
+    The numerator is the number of unflagged gate decisions (``permit``, ``denial``,
+    ``escalation``); a decision carrying any late-evidence flag never counts (ADR 0009). The
+    denominator is never taken from the receipts themselves:
+
+    - no ``boundary_actions_seen``: ``unknown``, with null denominator, source and bp;
+    - ``boundary_actions_seen == 0``: ``no_rate`` (a confirmed empty period), with null bp;
+    - otherwise ``rate``, with ``bp = numerator * 10000 // denominator``.
+
+    A known denominator must name where it came from: ``independent_inventory``,
+    ``operator_inventory`` or ``demo_counter``. A demo counter is instrumentation, not an
+    inventory. Actions inside Devin VMs are never counted.
+    """
+    decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
+    if boundary_actions_seen is None:
+        if denominator_source is not None:
+            raise ValueError("denominator_source given without a denominator")
+        return {"status": "unknown", "numerator": sum(1 for r in decisions if not r.get("flags", 0)),
+                "denominator": None, "denominator_source": None, "bp": None}
+    if denominator_source not in GATE_COVERAGE_SOURCES:
+        raise ValueError("denominator_source must be one of " + ", ".join(GATE_COVERAGE_SOURCES))
+    timely, seen = _timely_and_seen(receipts, boundary_actions_seen)
+    if seen == 0:
+        return {"status": "no_rate", "numerator": 0, "denominator": 0,
+                "denominator_source": denominator_source, "bp": None}
+    return {"status": "rate", "numerator": timely, "denominator": seen,
+            "denominator_source": denominator_source, "bp": timely * 10000 // seen}
+
+
+def validate_gate_coverage(gc: object) -> dict:
+    """Reject a gate-coverage statement whose status, counts and bp do not agree."""
+    def count(v: object) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    if not isinstance(gc, dict) or set(gc) != set(GATE_COVERAGE_KEYS):
+        raise ValueError("gate_coverage must have exactly " + ", ".join(GATE_COVERAGE_KEYS))
+    status, num, den, src, bp = (gc[k] for k in GATE_COVERAGE_KEYS)
+    if not count(num):
+        raise ValueError("gate_coverage numerator must be a non-negative integer")
+    if status == "unknown":
+        ok = den is None and src is None and bp is None
+    elif status == "no_rate":
+        ok = den == 0 and count(den) and num == 0 and src in GATE_COVERAGE_SOURCES and bp is None
+    elif status == "rate":
+        ok = (count(den) and den > 0 and num <= den and src in GATE_COVERAGE_SOURCES
+              and count(bp) and bp == num * 10000 // den)
+    else:
+        ok = False
+    if not ok:
+        raise ValueError(f"gate_coverage status {status!r} does not match its counts")
+    return gc
+
+
+def contemporaneous_coverage_bp(receipts: list[dict], boundary_actions_seen: int | None = None) -> int | None:
+    """Unflagged gate decisions per boundary-crossing action, in basis points, or None.
+
+    Returns None when no count is given (coverage unknown) or the count is zero (no rate); it
+    never infers a denominator from the receipts. This compares counts only; it does not match
+    records to attempts, so other records can fill the numerator. Use ``attempt_coverage`` when an
+    inventory of expected attempts exists, and ``contemporaneous_coverage`` for the packet.
+    """
+    if boundary_actions_seen is None:
+        return None
+    timely, seen = _timely_and_seen(receipts, boundary_actions_seen)
+    return timely * 10000 // seen if seen else None
+
+
+def attempt_coverage(receipts: list[dict], expected_attempts=None) -> dict:
+    """Coverage of an inventory of expected attempts, matched one by one (ADR 0009, proposed).
+
+    ``expected_attempts`` is the inventory: ``(attempt_id, input_commitment)`` pairs, each listed
+    once. A gate decision counts toward an expected attempt only when its body carries the same
+    ``attempt_id`` and ``input_commitment`` and it has no late-evidence flag. Each expected attempt
+    is credited at most once, and missing attempts stay in the denominator.
+
+    - No inventory (``None``): coverage is unknown, so ``coverage_bp`` is ``None``.
+    - An empty inventory: a verified empty period has no rate, so ``coverage_bp`` is ``None``.
+    - Records outside the inventory are listed as ``unexpected``; extra records of an attempt
+      as ``duplicates``. An attempt whose timely records disagree on the decision is ``disputed``
+      and gets no credit. An attempt with only flagged records is ``late`` and gets no credit.
+
+    A count of actions alone is volume, not an inventory; use ``contemporaneous_coverage``
+    for that and name its source. Timing and inventory provenance are for the reviewer.
+    """
+    decisions = [r for r in receipts if r.get("type") in GATE_DECISION_TYPES]
+    report: dict = {"expected": None, "matched": 0, "coverage_bp": None, "missing": [],
+                    "unexpected": [], "duplicates": [], "disputed": [], "late": []}
+    if expected_attempts is None:
+        report["status"] = "unknown"
+        return report
+    expected = [(str(a), str(c)) for a, c in expected_attempts]
+    if len(set(expected)) != len(expected):
+        raise ValueError("expected_attempts lists an attempt more than once")
+    wanted = set(expected)
+    timely: dict = {}
+    late: set = set()
+    for r in decisions:
+        body = r.get("body") or {}
+        key = (str(body.get("attempt_id")), str(body.get("input_commitment")))
+        if key not in wanted:
+            report["unexpected"].append(r.get("counter"))
+        elif r.get("flags", 0):
+            late.add(key)
+        else:
+            timely.setdefault(key, []).append(r)
+    for key in expected:
+        rows = timely.get(key, [])
+        if not rows:
+            (report["late"] if key in late else report["missing"]).append(key[0])
+        elif len({r["type"] for r in rows}) > 1:
+            report["disputed"].append(key[0])
+        else:
+            report["matched"] += 1
+            if len(rows) > 1:
+                report["duplicates"].append(key[0])
+    report["expected"] = len(expected)
+    if expected:
+        report["coverage_bp"] = report["matched"] * 10000 // len(expected)
+        report["status"] = "rate"
+    else:
+        report["status"] = "no_rate"
+    return report
 
 
 def verify_chain(receipts: list[dict], pubkeys: dict[str, Ed25519PublicKey]) -> list[str]:

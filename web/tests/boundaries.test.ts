@@ -50,6 +50,22 @@ describe("runtime evidence boundaries", () => {
     b.files["receipts.ndjson"] = rows.map(r => JSON.stringify(r)).join("\n");
     expect(verifyBundle(b).checks.find(c => c.name === "structure")?.ok).toBe(false);
   });
+  it.each(["1", -1, true, 4, 5])("rejects malformed or reserved receipt flags %j", flags => {
+    const b = structuredClone(demo);
+    const rows = b.files["receipts.ndjson"].trim().split("\n").map(s => JSON.parse(s));
+    rows[0].flags = flags;
+    b.files["receipts.ndjson"] = rows.map(r => JSON.stringify(r)).join("\n");
+    expect(verifyBundle(b).checks.find(c => c.name === "structure")?.ok).toBe(false);
+  });
+  it("fails the signature when a flag is added after signing", () => {
+    const b = structuredClone(demo);
+    const rows = b.files["receipts.ndjson"].trim().split("\n").map(s => JSON.parse(s));
+    rows[0].flags = 1;
+    b.files["receipts.ndjson"] = rows.map(r => JSON.stringify(r)).join("\n");
+    const r = verifyBundle(b);
+    expect(r.ok).toBe(false);
+    expect(r.receiptStatus[0].sigOk).toBe(false);
+  });
 });
 
 describe("raw gate editor schema", () => {

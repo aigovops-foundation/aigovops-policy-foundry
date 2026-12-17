@@ -83,7 +83,8 @@ and [What this is not](../../README.md#what-this-is-not).
 
 The packet reports gate coverage, denial rate, human override rate, attestation
 gaps, review latency, verifier distribution and incidents. Coverage is measured
-against boundary-crossing actions observed in flow logs. Tier examples run from
+against boundary-crossing actions observed in flow logs, and a gate decision whose
+receipt carries a late-evidence flag counts as not covered. Tier examples run from
 T1 to T4; see [metrics and tiering](../../docs/BLUEPRINT.md#133-metrics-integers-in-basis-points-or-seconds).
 AIUC-1 pillar coverage is self-assessed mapping, not certification.
 

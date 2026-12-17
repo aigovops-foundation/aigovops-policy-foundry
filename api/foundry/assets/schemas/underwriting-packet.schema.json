@@ -46,7 +46,119 @@
         "hitl_override_rate_bp",
         "attestation_gap_count",
         "median_review_latency_s"
-      ]
+      ],
+      "properties": {
+        "gate_coverage": {
+          "description": "Gate coverage with its status, counts and the source of its denominator (ADR 0009). The denominator never comes from the receipts. bp = floor(numerator * 10000 / denominator) when status is rate. Optional so legacy packets stay valid; gate_coverage_bp is the legacy integer.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "numerator",
+            "denominator",
+            "denominator_source",
+            "bp"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "rate",
+                "unknown",
+                "no_rate"
+              ]
+            },
+            "numerator": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "denominator": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "denominator_source": {
+              "enum": [
+                "independent_inventory",
+                "operator_inventory",
+                "demo_counter",
+                null
+              ]
+            },
+            "bp": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 10000
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "status": {
+                  "const": "unknown"
+                },
+                "denominator": {
+                  "type": "null"
+                },
+                "denominator_source": {
+                  "type": "null"
+                },
+                "bp": {
+                  "type": "null"
+                }
+              }
+            },
+            {
+              "properties": {
+                "status": {
+                  "const": "no_rate"
+                },
+                "numerator": {
+                  "const": 0
+                },
+                "denominator": {
+                  "const": 0
+                },
+                "denominator_source": {
+                  "enum": [
+                    "independent_inventory",
+                    "operator_inventory",
+                    "demo_counter"
+                  ]
+                },
+                "bp": {
+                  "type": "null"
+                }
+              }
+            },
+            {
+              "properties": {
+                "status": {
+                  "const": "rate"
+                },
+                "denominator": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "denominator_source": {
+                  "enum": [
+                    "independent_inventory",
+                    "operator_inventory",
+                    "demo_counter"
+                  ]
+                },
+                "bp": {
+                  "type": "integer"
+                }
+              }
+            }
+          ]
+        }
+      }
     },
     "incidents": {
       "type": "array"

@@ -159,6 +159,8 @@ def _verify(reader: _BundleReader) -> dict:
         integer(r.get("counter"), 1)
         if not re.fullmatch(r"[0-9]{1,30}", r["ts_ns"]):
             raise ValueError("invalid receipt timestamp")
+        if "flags" in r and integer(r["flags"]) & fe.RESERVED_FLAG_BITS:
+            raise ValueError("reserved receipt flag bit set")
         if "request_id" in r["body"]:
             object_fields(r["body"], strings=("request_id",))
         for k in ("approvers", "signers", "parent_scope", "child_scope"):

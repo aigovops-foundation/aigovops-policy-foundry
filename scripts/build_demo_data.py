@@ -14,7 +14,7 @@ out = ROOT / "web/public/demo"
 out.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as t:
     d = pathlib.Path(t) / "bundle"
-    s = pipeline.run(d)
+    s = pipeline.run(d, demo_counter=True)  # labelled demo_counter in the signed packet
     s.pop("log")
     (out / "bundle.json").write_text(json.dumps(pipeline.bundle_json(d)))
     (out / "run.json").write_text(json.dumps(s, indent=1))

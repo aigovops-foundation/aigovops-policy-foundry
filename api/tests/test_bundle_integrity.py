@@ -51,7 +51,8 @@ def test_wrong_json_shapes_are_structured_failures(file, value):
 
 
 @pytest.mark.parametrize("field,value", [("body", []), ("body", None), ("sig", {}), ("key_id", []), ("counter", None),
-                                        ("ts_ns", "not-nanoseconds"), ("body", {"request_id": {}}), ("body", {"approvers": None})])
+                                        ("ts_ns", "not-nanoseconds"), ("body", {"request_id": {}}), ("body", {"approvers": None}),
+                                        ("flags", "1"), ("flags", -1), ("flags", True), ("flags", 4)])
 def test_malformed_receipt_fields(field, value):
     files = copy.deepcopy(DEMO["files"])
     rows = files["receipts.ndjson"].splitlines()
